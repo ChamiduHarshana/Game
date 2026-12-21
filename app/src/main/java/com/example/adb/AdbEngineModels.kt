@@ -184,6 +184,8 @@ data class FocusSessionSnapshot(
     val originalNetPolicyRestricted: Boolean = false,
     val originalDriverPipeline: GraphicsDriverPipeline = GraphicsDriverPipeline.DEFAULT,
     val originalDownscaleApplied: Boolean = false,
+    val originalCpuFocusModeId: String = "balanced",
+    val originalPreferredHz: Int? = null,
 )
 
 @Immutable

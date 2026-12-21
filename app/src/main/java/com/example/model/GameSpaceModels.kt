@@ -20,6 +20,40 @@ enum class NavTab(val id: String, val label: String) {
     SETTINGS("settings", "Settings"),
 }
 
+enum class AppLanguage(val id: String, val label: String) {
+    EN("en", "EN"),
+    SI("si", "සිංහල"),
+    SINGLISH("singlish", "Singlish");
+
+    companion object {
+        fun fromId(id: String): AppLanguage = entries.firstOrNull { it.id == id } ?: EN
+    }
+}
+
+object LocalizedLabels {
+    fun tabLabel(tab: NavTab, lang: AppLanguage): String = when (lang) {
+        AppLanguage.EN -> tab.label
+        AppLanguage.SI -> when (tab) {
+            NavTab.HOME -> "මුල් පිටුව"
+            NavTab.LIBRARY -> "පුස්තකාලය"
+            NavTab.BOOST -> "බූස්ට්"
+            NavTab.SETTINGS -> "සැකසුම්"
+        }
+        AppLanguage.SINGLISH -> when (tab) {
+            NavTab.HOME -> "Home"
+            NavTab.LIBRARY -> "Games"
+            NavTab.BOOST -> "Boost"
+            NavTab.SETTINGS -> "Set"
+        }
+    }
+
+    fun settingsTitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.EN -> "Settings"
+        AppLanguage.SI -> "සැකසුම්"
+        AppLanguage.SINGLISH -> "Settings (Sakassum)"
+    }
+}
+
 enum class LibraryFilter(val id: String, val label: String) {
     ALL("all", "All"),
     FAVORITES("favorites", "Favorites"),
@@ -104,6 +138,8 @@ data class LauncherPreferences(
     val themeId: NeonThemeId = NeonThemeId.BLUE_NEON_JELLY,
     val customAccentHex: Long? = null,
     val isLiteGlassMode: Boolean = false,
+    val adaptiveGlassEnabled: Boolean = true,
+    val language: AppLanguage = AppLanguage.EN,
     val keepScreenOn: Boolean = false,
     val orientationLock: OrientationLock = OrientationLock.AUTO,
     val thermalCapCelsius: Int = 42,
@@ -113,6 +149,9 @@ data class LauncherPreferences(
     val preferredRefreshRateHz: Int? = null,
     val tactileHaptics: Boolean = true,
     val softClickSounds: Boolean = true,
+    val preserveShaderCache: Boolean = true,
+    val thermalStepdownEnabled: Boolean = true,
+    val thermalStepdownTargetC: Int = 40,
 )
 
 @Immutable
@@ -137,6 +176,10 @@ data class GameSpaceUiState(
     val sensitivityPresets: Map<String, GameSensitivityPreset> = emptyMap(),
     val hardwareProfiles: Map<String, GameHardwareProfile> = emptyMap(),
     val telemetryWorkerStatus: String = "Idle",
+    val dexoptStatusBadge: String = "Read-only • Tap Check",
+    val thermalStepdownActive: Boolean = false,
+    val preStepdownCpuMode: CpuFocusMode? = null,
+    val preStepdownHz: Int? = null,
     val postSessionSummary: PostSessionSummary? = null,
     val launchOverlay: LaunchOverlayState? = null,
     val returnSummaryNotice: String? = null,

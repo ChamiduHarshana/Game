@@ -1,8 +1,12 @@
 package com.example
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +27,13 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: GameSpaceViewModel by viewModels()
     private var openShadePanelSignal by mutableIntStateOf(0)
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                viewModel.macroController.onScreenOff()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,6 +71,8 @@ class MainActivity : ComponentActivity() {
                 themeId = state.preferences.themeId,
                 customAccentHex = state.preferences.customAccentHex,
                 isLiteGlassMode = state.preferences.isLiteGlassMode,
+                temperatureCelsius = state.telemetry.temperatureCelsius,
+                adaptiveGlassEnabled = state.preferences.adaptiveGlassEnabled,
             ) {
                 LauncherHomeScreen(
                     state = state,
@@ -78,9 +91,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(screenOffReceiver) }
+        super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> {
+                    if (viewModel.macroController.onVolumeKeyPressed(isVolumeUp = true)) return true
+                }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                    if (viewModel.macroController.onVolumeKeyPressed(isVolumeUp = false)) return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onPause() {
         super.onPause()
-        // Feature #1: Zero-Overhead Pause-on-Focus (stops polling & releases ADB worker)
+        // Feature #1: Zero-Overhead Pause-on-Focus (stops polling, macros & releases ADB worker)
         viewModel.onAppPaused()
     }
 

@@ -143,6 +143,8 @@ class LaunchFocusRunner(
                         originalNetPolicyRestricted = adbEngine.state.value.netPolicyIsolateEnabled,
                         originalDriverPipeline = adbEngine.state.value.currentDriverPipeline,
                         originalDownscaleApplied = (hardwareProfile?.downscale ?: GameDownscalePreset.NATIVE) != GameDownscalePreset.NATIVE,
+                        originalCpuFocusModeId = prefs.cpuFocusMode.id,
+                        originalPreferredHz = prefs.preferredRefreshRateHz,
                     ),
                 )
                 callbacks.onSnapshotCreated(ramBeforeMb, tempBefore)
@@ -160,8 +162,14 @@ class LaunchFocusRunner(
             if (skipToLaunch()) {
                 updatePhase(LaunchPhaseId.FREE_RAM, LaunchPhaseStatus.SKIPPED, "Skipped by Launch Now", 0.40f)
             } else {
-                updatePhase(LaunchPhaseId.FREE_RAM, LaunchPhaseStatus.RUNNING, "Flushing texture cache & temp buffers…", 0.34f, "Flushing launcher buffers…")
-                cacheFreedMb = withTimeoutOrNull(3000L) { service.trimMemoryCaches() } ?: 0f
+                updatePhase(
+                    LaunchPhaseId.FREE_RAM,
+                    LaunchPhaseStatus.RUNNING,
+                    if (prefs.preserveShaderCache) "Trimming temp buffers (shader cache locked)…" else "Flushing texture cache & temp buffers…",
+                    0.34f,
+                    "Flushing launcher buffers…",
+                )
+                cacheFreedMb = withTimeoutOrNull(3000L) { service.trimMemoryCaches(prefs.preserveShaderCache) } ?: 0f
                 val midSnap = bridge.readSnapshot(lastPingMs, false, lastJitterMs, lastLagSpike)
                 val midRamMb = (midSnap.ramUsedGb * 1024f).toInt()
                 val sysFreed = (ramBeforeMb - midRamMb).coerceAtLeast(0)
@@ -169,7 +177,13 @@ class LaunchFocusRunner(
                 updatePhase(
                     LaunchPhaseId.FREE_RAM,
                     LaunchPhaseStatus.DONE,
-                    String.format(Locale.US, "Flushed %.1f MB • %d MB RAM Δ", cacheFreedMb, sysFreed),
+                    String.format(
+                        Locale.US,
+                        "Flushed %.1f MB • %d MB RAM Δ%s",
+                        cacheFreedMb,
+                        sysFreed,
+                        if (prefs.preserveShaderCache) " • Shaders kept" else "",
+                    ),
                     0.46f,
                 )
                 if (!skipToLaunch()) delay(stepDelayMs)
@@ -221,6 +235,7 @@ class LaunchFocusRunner(
                 updatePhase(LaunchPhaseId.FOCUS_HELPERS, LaunchPhaseStatus.SKIPPED, "Skipped by Launch Now", 0.82f)
             } else {
                 updatePhase(LaunchPhaseId.FOCUS_HELPERS, LaunchPhaseStatus.RUNNING, "Staging scales, DND & GameManager hint…", 0.76f, "Applying focus helpers…")
+                val thermalStepdownHit = prefs.thermalStepdownEnabled && tempBefore >= prefs.thermalStepdownTargetC.toFloat()
                 withTimeoutOrNull(3500L) {
                     if (!lowBatteryGuard) {
                         val targetScales = hardwareProfile?.animScales ?: when (game.boostPreset) {
@@ -232,6 +247,7 @@ class LaunchFocusRunner(
                     }
                     val gmMode = when {
                         lowBatteryGuard || prefs.cpuFocusMode == CpuFocusMode.ECO -> "battery"
+                        thermalStepdownHit -> if (tempBefore >= 42f) "battery" else "standard"
                         hardwareProfile != null -> hardwareProfile.gameMode.id
                         game.boostPreset == GameBoostPreset.MAX_FOCUS -> "performance"
                         game.boostPreset == GameBoostPreset.BATTERY -> "battery"
@@ -250,14 +266,23 @@ class LaunchFocusRunner(
                         bridge.requestAudioFocusDuck(true)
                     }
                 }
+                val contentionIssues = buildList {
+                    if (beforeSnap.autoSyncEnabled) add("Sync ON")
+                    if (beforeSnap.activeAccessibilityCount > 0) add("${beforeSnap.activeAccessibilityCount} a11y")
+                    if (!beforeSnap.batteryOptIgnored) add("Doze active")
+                    if (beforeSnap.isChargingHeatRisk) add("Charge+Heat")
+                }
+                val contentionNote = if (contentionIssues.isEmpty()) "Contention: Clear" else contentionIssues.joinToString("/")
+                val stepdownTag = if (thermalStepdownHit) " • Stepdown ${prefs.thermalStepdownTargetC}°C" else ""
                 val dndNote = if (beforeSnap.isDndActive) "DND On" else "DND Off"
                 val hzNote = prefs.preferredRefreshRateHz?.let { "${it}Hz" } ?: "${beforeSnap.refreshRateHz}Hz"
-                val blurNote = if (prefs.autoDisableBlurOnLaunch) "Blur Off" else "Glass"
-                val matrixTag = hardwareProfile?.let { " • ${it.downscale.label}/${it.driver.label}" } ?: ""
                 updatePhase(
                     LaunchPhaseId.FOCUS_HELPERS,
-                    if (lowBatteryGuard) LaunchPhaseStatus.FALLBACK else LaunchPhaseStatus.DONE,
-                    if (lowBatteryGuard) "Battery mode (<15%) • $dndNote • $hzNote" else "$dndNote • $hzNote • $blurNote$matrixTag",
+                    if (lowBatteryGuard || thermalStepdownHit || contentionIssues.isNotEmpty()) LaunchPhaseStatus.FALLBACK else LaunchPhaseStatus.DONE,
+                    when {
+                        lowBatteryGuard -> "Battery (<15%) • $dndNote • $contentionNote"
+                        else -> "$dndNote • $hzNote • $contentionNote$stepdownTag"
+                    },
                     0.86f,
                 )
                 if (!skipToLaunch()) delay(stepDelayMs)

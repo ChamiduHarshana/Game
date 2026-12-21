@@ -98,6 +98,7 @@ val GameSpaceTypography = Typography(
         fontSize = 11.sp,
         lineHeight = 15.sp,
         letterSpacing = 0.4.sp,
+        fontFeatureSettings = "tnum",
     ),
     labelSmall = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
@@ -105,5 +106,6 @@ val GameSpaceTypography = Typography(
         fontSize = 10.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.5.sp,
+        fontFeatureSettings = "tnum",
     ),
 )

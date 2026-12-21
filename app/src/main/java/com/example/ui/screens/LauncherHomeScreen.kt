@@ -62,8 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.adb.AdbConnectionMode
 import com.example.adb.GameHardwareProfile
+import com.example.model.AppLanguage
 import com.example.model.GameItem
 import com.example.model.GameSpaceUiState
+import com.example.model.LocalizedLabels
 import com.example.model.NavTab
 import com.example.ui.components.BlueNeonGlassCard
 import com.example.ui.components.BoostReportCard
@@ -201,8 +203,8 @@ fun LauncherHomeScreen(
                                     viewModel.playClickSound(view)
                                     viewModel.selectTab(tab)
                                 },
-                                icon = { Icon(tabIcon(tab), contentDescription = tab.label) },
-                                label = { Text(tab.label, maxLines = 1) },
+                                icon = { Icon(tabIcon(tab), contentDescription = LocalizedLabels.tabLabel(tab, state.preferences.language)) },
+                                label = { Text(LocalizedLabels.tabLabel(tab, state.preferences.language), maxLines = 1) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = tokens.onAccent,
                                     selectedTextColor = tokens.accent,
@@ -323,6 +325,12 @@ fun LauncherHomeScreen(
                                 onInspectDriverPipeline = viewModel::inspectDriverPipeline,
                                 onSampleGfxInfo = viewModel::sampleGfxInfoNow,
                                 onToggleNetPolicyIsolate = viewModel::toggleNetPolicyIsolate,
+                                onTogglePreserveShaderCache = viewModel::togglePreserveShaderCache,
+                                onToggleThermalStepdown = viewModel::toggleThermalStepdown,
+                                onSelectStepdownTarget = viewModel::setThermalStepdownTarget,
+                                macroController = viewModel.macroController,
+                                onExportMacroJson = viewModel::exportMacroJsonToClipboard,
+                                onImportMacroJson = viewModel::importMacroJsonFromClipboard,
                             )
                         }
 
@@ -332,6 +340,8 @@ fun LauncherHomeScreen(
                                 onSetTheme = viewModel::setTheme,
                                 onSetAccent = viewModel::setCustomAccent,
                                 onToggleLiteGlass = viewModel::toggleLiteGlassMode,
+                                onToggleAdaptiveGlass = viewModel::toggleAdaptiveGlass,
+                                onSetLanguage = viewModel::setLanguage,
                                 onToggleKeepScreenOn = viewModel::toggleKeepScreenOn,
                                 onToggleHaptics = viewModel::toggleHaptics,
                                 onToggleSfx = viewModel::toggleSfx,
@@ -366,7 +376,8 @@ fun LauncherHomeScreen(
                     if (!isWide) {
                         GlassBottomNavBar(
                             selectedTab = state.selectedTab,
-                            isLiteGlassMode = state.preferences.isLiteGlassMode,
+                            isLiteGlassMode = tokens.isLiteGlassMode,
+                            language = state.preferences.language,
                             onSelectTab = { tab ->
                                 viewModel.playClickSound(view)
                                 viewModel.selectTab(tab)
@@ -496,7 +507,7 @@ private fun HomeTelemetryContent(
     val showThermalWarn = state.telemetry.temperatureCelsius >= prefs.thermalCapCelsius.toFloat() ||
         state.telemetry.temperatureCelsius >= 38f ||
         state.displayProfile.thermalSeverity >= 2
-    val showLowStorage = state.telemetry.storageFreeGb < 4.0f
+    val showLowStorage = state.telemetry.isLowStoragePagingRisk
 
     if (isWide) {
         Row(
@@ -626,10 +637,10 @@ private fun CompactBrandHeader(greeting: String, clock: String, isLiteGlassMode:
             }
         }
         Spacer(Modifier.width(8.dp))
-        JellyGlassButton(onClick = onToggleLite, primary = isLiteGlassMode, height = 48.dp, cornerRadius = 16.dp, testTag = "lite_glass_toggle_btn") {
+        JellyGlassButton(onClick = onToggleLite, primary = isLiteGlassMode || tokens.isUltraFlatCooling, height = 48.dp, cornerRadius = 16.dp, testTag = "lite_glass_toggle_btn") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(Icons.Rounded.Tune, contentDescription = "Toggle Lite Mode", tint = if (isLiteGlassMode) tokens.onAccent else tokens.accent, modifier = Modifier.size(16.dp))
-                Text(if (isLiteGlassMode) "Lite" else "Glass", style = MaterialTheme.typography.labelMedium.copy(color = if (isLiteGlassMode) tokens.onAccent else tokens.textPrimary, fontWeight = FontWeight.Bold))
+                Icon(Icons.Rounded.Tune, contentDescription = "Toggle Lite Mode", tint = if (isLiteGlassMode || tokens.isUltraFlatCooling) tokens.onAccent else tokens.accent, modifier = Modifier.size(16.dp))
+                Text(tokens.thermalGlassTier.badge, style = MaterialTheme.typography.labelMedium.copy(color = if (isLiteGlassMode || tokens.isUltraFlatCooling) tokens.onAccent else tokens.textPrimary, fontWeight = FontWeight.Bold))
             }
         }
     }
@@ -659,6 +670,7 @@ private fun GameDeckHeader(count: Int, onOpenLibrary: () -> Unit) {
 fun GlassBottomNavBar(
     selectedTab: NavTab,
     isLiteGlassMode: Boolean,
+    language: AppLanguage = AppLanguage.EN,
     onSelectTab: (NavTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -709,12 +721,12 @@ fun GlassBottomNavBar(
                     ) {
                         Icon(
                             imageVector = tabIcon(tab),
-                            contentDescription = tab.label,
+                            contentDescription = LocalizedLabels.tabLabel(tab, language),
                             tint = if (selected) tokens.onAccent else tokens.textSecondary,
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = tab.label,
+                            text = LocalizedLabels.tabLabel(tab, language),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = if (selected) tokens.onAccent else tokens.textSecondary,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

@@ -10,6 +10,7 @@ import com.example.adb.GameModeTarget
 import com.example.adb.GraphicsDriverPipeline
 import com.example.adb.OrientationLock
 import com.example.adb.ResolutionPreset
+import com.example.model.AppLanguage
 import com.example.model.CpuFocusMode
 import com.example.model.GameBoostPreset
 import com.example.model.GameSensitivityPreset
@@ -38,6 +39,8 @@ class LauncherStorage(context: Context) {
             themeId = NeonThemeId.fromId(prefs.getString(KEY_THEME_ID, "blue_neon_jelly") ?: "blue_neon_jelly"),
             customAccentHex = if (hasAccent) prefs.getLong(KEY_CUSTOM_ACCENT, 0xFF00D2FF) else null,
             isLiteGlassMode = prefs.getBoolean(KEY_LITE_GLASS, false),
+            adaptiveGlassEnabled = prefs.getBoolean(KEY_ADAPTIVE_GLASS, true),
+            language = AppLanguage.fromId(prefs.getString(KEY_APP_LANGUAGE, "en") ?: "en"),
             keepScreenOn = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false),
             orientationLock = OrientationLock.entries.firstOrNull { it.id == prefs.getString(KEY_ORIENTATION, "auto") }
                 ?: OrientationLock.AUTO,
@@ -48,6 +51,9 @@ class LauncherStorage(context: Context) {
             preferredRefreshRateHz = prefs.getInt(KEY_PREFERRED_HZ, 0).takeIf { it > 0 },
             tactileHaptics = prefs.getBoolean(KEY_HAPTICS, true),
             softClickSounds = prefs.getBoolean(KEY_SFX, true),
+            preserveShaderCache = prefs.getBoolean(KEY_PRESERVE_SHADER_CACHE, true),
+            thermalStepdownEnabled = prefs.getBoolean(KEY_THERMAL_STEPDOWN_ON, true),
+            thermalStepdownTargetC = prefs.getInt(KEY_THERMAL_STEPDOWN_C, 40).coerceIn(40, 42),
         )
     }
 
@@ -56,6 +62,8 @@ class LauncherStorage(context: Context) {
             putString(KEY_THEME_ID, p.themeId.id)
             if (p.customAccentHex != null) putLong(KEY_CUSTOM_ACCENT, p.customAccentHex) else remove(KEY_CUSTOM_ACCENT)
             putBoolean(KEY_LITE_GLASS, p.isLiteGlassMode)
+            putBoolean(KEY_ADAPTIVE_GLASS, p.adaptiveGlassEnabled)
+            putString(KEY_APP_LANGUAGE, p.language.id)
             putBoolean(KEY_KEEP_SCREEN_ON, p.keepScreenOn)
             putString(KEY_ORIENTATION, p.orientationLock.id)
             putInt(KEY_THERMAL_CAP_C, p.thermalCapCelsius)
@@ -65,6 +73,9 @@ class LauncherStorage(context: Context) {
             if (p.preferredRefreshRateHz != null) putInt(KEY_PREFERRED_HZ, p.preferredRefreshRateHz) else remove(KEY_PREFERRED_HZ)
             putBoolean(KEY_HAPTICS, p.tactileHaptics)
             putBoolean(KEY_SFX, p.softClickSounds)
+            putBoolean(KEY_PRESERVE_SHADER_CACHE, p.preserveShaderCache)
+            putBoolean(KEY_THERMAL_STEPDOWN_ON, p.thermalStepdownEnabled)
+            putInt(KEY_THERMAL_STEPDOWN_C, p.thermalStepdownTargetC.coerceIn(40, 42))
         }.apply()
     }
 
@@ -548,6 +559,11 @@ class LauncherStorage(context: Context) {
         private const val KEY_FOCUS_NETPOLICY = "focus_netpolicy"
         private const val KEY_FOCUS_DRIVER = "focus_driver"
         private const val KEY_FOCUS_DOWNSCALE_APPLIED = "focus_downscale_applied"
+        private const val KEY_ADAPTIVE_GLASS = "adaptive_glass_enabled"
+        private const val KEY_APP_LANGUAGE = "app_language"
+        private const val KEY_PRESERVE_SHADER_CACHE = "preserve_shader_cache"
+        private const val KEY_THERMAL_STEPDOWN_ON = "thermal_stepdown_enabled"
+        private const val KEY_THERMAL_STEPDOWN_C = "thermal_stepdown_target_c"
 
         val DEFAULT_SEEDED_PACKAGES = setOf(
             "com.dts.freefireth",

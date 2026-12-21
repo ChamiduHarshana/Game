@@ -138,7 +138,7 @@ class LauncherService(private val context: Context) {
      * Clears ONLY xCHAMi GameSpace icon cache & internal `cacheDir` temp files.
      * Never touches external storage, game OBB files, or any other app's save data.
      */
-    fun trimMemoryCaches(): Float {
+    fun trimMemoryCaches(preserveShaderCache: Boolean = true): Float {
         val rt = Runtime.getRuntime()
         val usedBefore = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
         iconCache.clear()
@@ -147,6 +147,14 @@ class LauncherService(private val context: Context) {
             var bytes = 0L
             context.cacheDir?.walkBottomUp()?.forEach { f ->
                 if (f != context.cacheDir && f.isFile) {
+                    val lower = f.path.lowercase()
+                    val isShaderOrArt = lower.contains("shader") ||
+                        lower.contains("vulkan") ||
+                        lower.contains("gl") ||
+                        lower.contains("pipeline") ||
+                        lower.contains("code_cache") ||
+                        lower.contains("oat")
+                    if (preserveShaderCache && isShaderOrArt) return@forEach
                     val len = f.length()
                     if (f.delete()) bytes += len
                 }

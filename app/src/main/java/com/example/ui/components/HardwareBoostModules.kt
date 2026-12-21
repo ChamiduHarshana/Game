@@ -245,7 +245,11 @@ fun GpuRenderHelperModuleCard(
     autoDropBlur: Boolean,
     isLiteGlassMode: Boolean,
     driverCachedAt: String = "Pending",
+    preserveShaderCache: Boolean = true,
+    dexoptStatusBadge: String = "Read-only • Tap Check",
     onToggleAutoDropBlur: () -> Unit,
+    onTogglePreserveShaderCache: () -> Unit = {},
+    onInspectDexopt: () -> Unit = {},
     onRecheckDrivers: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -308,6 +312,56 @@ fun GpuRenderHelperModuleCard(
                     modifier = Modifier.testTag("gpu_auto_drop_blur_switch"),
                 )
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onTogglePreserveShaderCache),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Shader / Pipeline Cache Lock", style = MaterialTheme.typography.bodyMedium.copy(color = tokens.textPrimary))
+                    Text("Skips shader, GL, Vulkan & code_cache files on RAM trim", style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary))
+                }
+                Switch(
+                    checked = preserveShaderCache,
+                    onCheckedChange = { onTogglePreserveShaderCache() },
+                    colors = SwitchDefaults.colors(checkedThumbColor = tokens.onAccent, checkedTrackColor = tokens.accent, uncheckedTrackColor = tokens.surface),
+                    modifier = Modifier.testTag("gpu_preserve_shader_switch"),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tokens.canvas.copy(alpha = 0.56f))
+                    .border(1.dp, tokens.glassBorder.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ART / Dexopt Status (Read-Only)",
+                        style = MaterialTheme.typography.labelSmall.copy(color = tokens.accent, fontWeight = FontWeight.Bold),
+                    )
+                    Text(
+                        text = dexoptStatusBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                JellyGlassButton(
+                    onClick = onInspectDexopt,
+                    primary = false,
+                    height = 48.dp,
+                    cornerRadius = 12.dp,
+                    testTag = "gpu_check_dexopt_btn",
+                ) {
+                    Text("Check", style = MaterialTheme.typography.labelSmall.copy(color = tokens.accent, fontWeight = FontWeight.Bold))
+                }
+            }
         }
     }
 }
@@ -322,6 +376,12 @@ fun BatteryThermalModuleCard(
     thermalCapCelsius: Int,
     selectedGameTitle: String,
     cooldownRemainingSeconds: Int = 0,
+    thermalStepdownEnabled: Boolean = true,
+    thermalStepdownTargetC: Int = 40,
+    thermalStepdownActive: Boolean = false,
+    onToggleThermalStepdown: () -> Unit = {},
+    onSelectStepdownTarget: (Int) -> Unit = {},
+    onOpenSyncSettings: () -> Unit = {},
     onStartCooldown: (Int) -> Unit = {},
     onCancelCooldown: () -> Unit = {},
     onExemptGameBattery: () -> Unit,
@@ -380,6 +440,91 @@ fun BatteryThermalModuleCard(
                     )
                 }
             }
+            // Sustained-FPS Thermal Ceiling Auto-Stepdown (40–42°C)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tokens.canvas.copy(alpha = 0.58f))
+                    .border(
+                        1.dp,
+                        if (thermalStepdownActive) StatusAmber.copy(alpha = 0.6f) else tokens.glassBorder.copy(alpha = 0.8f),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleThermalStepdown),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (thermalStepdownActive) "Auto-Stepdown Active (Rollback ready)" else "Sustained-FPS Auto-Stepdown",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (thermalStepdownActive) StatusAmber else tokens.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Text(
+                            text = "Steps CPU mode down at ${thermalStepdownTargetC}°C to prevent throttling spikes",
+                            style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary, fontSize = 10.sp),
+                        )
+                    }
+                    Switch(
+                        checked = thermalStepdownEnabled,
+                        onCheckedChange = { onToggleThermalStepdown() },
+                        colors = SwitchDefaults.colors(checkedThumbColor = tokens.onAccent, checkedTrackColor = tokens.accent, uncheckedTrackColor = tokens.surface),
+                        modifier = Modifier.testTag("thermal_stepdown_switch"),
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(40, 41, 42).forEach { target ->
+                        NeonFilterChip(
+                            label = "${target}°C",
+                            selected = thermalStepdownTargetC == target,
+                            onClick = { onSelectStepdownTarget(target) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "stepdown_target_$target",
+                        )
+                    }
+                }
+            }
+            // Background Sync & Wake-Lock Contention Pre-Launch Check
+            val contentionRisk = telemetry.autoSyncEnabled || telemetry.activeAccessibilityCount > 0 || telemetry.wakeLockHint != null
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background((if (contentionRisk) StatusAmber else StatusEmerald).copy(alpha = 0.12f))
+                    .border(1.dp, (if (contentionRisk) StatusAmber else StatusEmerald).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenSyncSettings)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = buildString {
+                        append("Sync/Wake Check: ")
+                        append(if (telemetry.autoSyncEnabled) "Sync ON" else "Sync Off")
+                        append(" • ${telemetry.activeAccessibilityCount} a11y")
+                        if (!telemetry.batteryOptIgnored) append(" • Doze ON")
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = if (contentionRisk) StatusAmber else StatusEmerald,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Sync ↗",
+                    style = MaterialTheme.typography.labelSmall.copy(color = tokens.accent, fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                )
+            }
             telemetry.wakeLockHint?.let { hint ->
                 Text(text = hint, style = MaterialTheme.typography.labelSmall.copy(color = StatusAmber, fontSize = 11.sp))
             }
@@ -418,12 +563,32 @@ fun RefreshRateModuleCard(
     displayProfile: DisplayGraphicsProfile,
     preferredHz: Int?,
     activePreset: GameBoostPreset? = null,
+    temperatureCelsius: Float = 32f,
+    sampledAvgFps: Float? = null,
     onSelectHz: (Int?) -> Unit,
     onOpenDisplaySettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalNeonTokens.current
-    val modes = displayProfile.supportedRefreshRates.ifEmpty { listOf(displayProfile.refreshRateHz) }
+    val modes = displayProfile.supportedRefreshRates.ifEmpty { listOf(displayProfile.refreshRateHz) }.sorted()
+    val currentHz = preferredHz ?: displayProfile.refreshRateHz
+    val recommendedHz = when {
+        temperatureCelsius >= 41f && modes.contains(60) -> 60
+        sampledAvgFps != null && sampledAvgFps < 68f && modes.contains(60) -> 60
+        sampledAvgFps != null && sampledAvgFps in 68f..98f && modes.contains(90) -> 90
+        activePreset == GameBoostPreset.BATTERY && modes.contains(60) -> 60
+        currentHz >= 120 && temperatureCelsius >= 38f && modes.contains(90) -> 90
+        else -> currentHz
+    }
+    val advisorMessage = when {
+        sampledAvgFps != null && recommendedHz < currentHz ->
+            String.format(Locale.US, "Advisor: ~%.0f FPS on %dHz swings frame pacing — align to %dHz.", sampledAvgFps, currentHz, recommendedHz)
+        recommendedHz < currentHz && temperatureCelsius >= 38f ->
+            String.format(Locale.US, "Advisor: %.1f°C on %dHz — align to %dHz for steadier FPS.", temperatureCelsius, currentHz, recommendedHz)
+        recommendedHz < currentHz ->
+            "Advisor: Align to ${recommendedHz}Hz to match ${activePreset?.label ?: "profile"} target."
+        else -> "Advisor: ${currentHz}Hz aligned for steady pacing (${sampledAvgFps?.let { String.format(Locale.US, "~%.0f FPS", it) } ?: "no swing alert"})."
+    }
 
     BlueNeonGlassCard(
         modifier = modifier.fillMaxWidth().testTag("module_refresh_rate"),
@@ -443,6 +608,36 @@ fun RefreshRateModuleCard(
                 preferredHz = preferredHz,
                 activePreset = activePreset,
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background((if (recommendedHz < currentHz) StatusAmber else StatusEmerald).copy(alpha = 0.12f))
+                    .border(1.dp, (if (recommendedHz < currentHz) StatusAmber else StatusEmerald).copy(alpha = 0.48f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = advisorMessage,
+                    style = MaterialTheme.typography.labelSmall.copy(color = tokens.textPrimary, fontSize = 10.sp),
+                    modifier = Modifier.weight(1f),
+                )
+                if (recommendedHz != currentHz) {
+                    JellyGlassButton(
+                        onClick = { onSelectHz(recommendedHz) },
+                        primary = false,
+                        height = 48.dp,
+                        cornerRadius = 10.dp,
+                        testTag = "hz_align_recommended_btn",
+                    ) {
+                        Text(
+                            text = "Align ${recommendedHz}Hz",
+                            style = MaterialTheme.typography.labelSmall.copy(color = StatusAmber, fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

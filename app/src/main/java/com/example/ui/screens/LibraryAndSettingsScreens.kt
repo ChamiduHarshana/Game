@@ -494,6 +494,8 @@ fun SettingsScreen(
     onSetTheme: (NeonThemeId) -> Unit,
     onSetAccent: (Long?) -> Unit,
     onToggleLiteGlass: () -> Unit,
+    onToggleAdaptiveGlass: () -> Unit = {},
+    onSetLanguage: (com.example.model.AppLanguage) -> Unit = {},
     onToggleKeepScreenOn: () -> Unit,
     onToggleHaptics: () -> Unit,
     onToggleSfx: () -> Unit,
@@ -527,17 +529,38 @@ fun SettingsScreen(
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall.copy(color = tokens.textPrimary, fontWeight = FontWeight.Bold))
+        Text(
+            text = com.example.model.LocalizedLabels.settingsTitle(prefs.language),
+            style = MaterialTheme.typography.headlineSmall.copy(color = tokens.textPrimary, fontWeight = FontWeight.Bold),
+        )
 
         // Low-End Lite Mode & Display
         BlueNeonGlassCard(highlighted = true, cornerRadius = 22.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Performance & Lite Mode", style = MaterialTheme.typography.titleMedium.copy(color = tokens.textPrimary, fontWeight = FontWeight.Bold))
+                Text("Performance & Adaptive Glass", style = MaterialTheme.typography.titleMedium.copy(color = tokens.textPrimary, fontWeight = FontWeight.Bold))
+                SettingSwitch(
+                    "Thermal-Aware Adaptive Glass",
+                    "<38°C Full Neon • 38–41°C Lite • ≥42°C Ultra-Flat Cooling (Now: ${tokens.thermalGlassTier.badge})",
+                    prefs.adaptiveGlassEnabled,
+                ) { onToggleAdaptiveGlass() }
                 SettingSwitch("Lite Glass Mode", "Swaps live blur for low-RAM gradients & auto-trims image cache", prefs.isLiteGlassMode) { onToggleLiteGlass() }
                 SettingSwitch("Keep Screen Awake", "Prevents display sleep while launcher is active", prefs.keepScreenOn) { onToggleKeepScreenOn() }
                 SettingSwitch("Jelly Haptics", "Springy tactile press vibration", prefs.tactileHaptics) { onToggleHaptics() }
                 SettingSwitch("Soft UI Clicks", "Subtle click feedback sound", prefs.softClickSounds) { onToggleSfx() }
                 SettingSwitch("Audio Focus Duck Alerts", "Request duck focus during sessions to soften notifications", prefs.audioFocusDuckEnabled) { onToggleAudioDuck() }
+                Spacer(Modifier.height(4.dp))
+                Text("Language (EN / සිංහල / Singlish)", style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.example.model.AppLanguage.entries.forEach { lang ->
+                        NeonFilterChip(
+                            label = lang.label,
+                            selected = prefs.language == lang,
+                            onClick = { onSetLanguage(lang) },
+                            modifier = Modifier.weight(1f),
+                            testTag = "lang_${lang.id}",
+                        )
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text("Thermal Cap Cooldown Alert", style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -778,6 +801,20 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary),
                     )
                 }
+            }
+        }
+
+        // Clean Uninstall / Reset Checklist
+        BlueNeonGlassCard(cornerRadius = 20.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Clean Uninstall / Reset Checklist",
+                    style = MaterialTheme.typography.titleSmall.copy(color = tokens.textPrimary, fontWeight = FontWeight.Bold),
+                )
+                Text(
+                    text = "1. Tap Panic Restore above to revert animation scales, DPI, netpolicy & driver keys.\n2. Confirm snapshot reads 'Clean' in ADB & Snapshot Manager.\n3. Export JSON Backup if you want to keep per-game profiles.\n4. Stop the on-demand ADB worker before uninstalling.",
+                    style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary),
+                )
             }
         }
     }

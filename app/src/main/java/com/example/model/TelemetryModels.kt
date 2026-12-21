@@ -71,10 +71,15 @@ data class TelemetrySnapshot(
     val connectedController: String? = null,
     val cachedAppPressureLabel: String = "Low",
     val wakeLockHint: String? = null,
+    val networkRouteChanged: Boolean = false,
+    val previousNetworkLabel: String? = null,
     val isSampledFromDevice: Boolean = true,
 ) {
     val isChargingHeatRisk: Boolean
         get() = isCharging && temperatureCelsius >= 36.0f
+
+    val isLowStoragePagingRisk: Boolean
+        get() = storageFreeGb < 6.0f || (storageTotalGb > 0f && (storageFreeGb / storageTotalGb) < 0.10f)
 
     val ramFraction: Float
         get() = (ramUsedGb / ramTotalGb.coerceAtLeast(0.5f)).coerceIn(0f, 1f)

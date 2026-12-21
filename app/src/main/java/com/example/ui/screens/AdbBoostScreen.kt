@@ -158,6 +158,12 @@ fun AdbBoostScreen(
     onInspectDriverPipeline: () -> Unit = {},
     onSampleGfxInfo: () -> Unit = {},
     onToggleNetPolicyIsolate: () -> Unit = {},
+    onTogglePreserveShaderCache: () -> Unit = {},
+    onToggleThermalStepdown: () -> Unit = {},
+    onSelectStepdownTarget: (Int) -> Unit = {},
+    macroController: com.example.macro.PracticeMacroController? = null,
+    onExportMacroJson: () -> Unit = {},
+    onImportMacroJson: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalNeonTokens.current
@@ -240,11 +246,44 @@ fun AdbBoostScreen(
                 thermalCapCelsius = state.preferences.thermalCapCelsius,
             )
         }
-        if (state.telemetry.storageFreeGb < 4.0f) {
+        if (state.telemetry.isLowStoragePagingRisk) {
             LowStorageWarningBanner(
                 freeGb = state.telemetry.storageFreeGb,
                 onOpenStorage = onOpenStorage,
             )
+        }
+        if (state.telemetry.hasLagSpike || state.telemetry.networkRouteChanged || adb.lastPacketLossPercent >= 5) {
+            BlueNeonGlassCard(
+                modifier = Modifier.fillMaxWidth().testTag("network_jitter_route_alert"),
+                highlighted = true,
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Wifi, contentDescription = null, tint = StatusAmber, modifier = Modifier.size(18.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (state.telemetry.networkRouteChanged) {
+                                "Route Change: ${state.telemetry.previousNetworkLabel ?: "Prev"} → ${state.telemetry.networkLabel}"
+                            } else {
+                                "Network Jitter / Loss Alert"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(color = StatusAmber, fontWeight = FontWeight.Bold),
+                        )
+                        Text(
+                            text = "Ping ${state.telemetry.pingMs?.let { "${it}ms" } ?: "—"} • Jitter ±${state.telemetry.jitterMs ?: 0}ms • Loss ${adb.lastPacketLossPercent}%",
+                            style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary),
+                        )
+                    }
+                    JellyGlassButton(onClick = onRunPingJitter, primary = false, height = 48.dp, cornerRadius = 10.dp) {
+                        Text("1.1.1.1", style = MaterialTheme.typography.labelSmall.copy(color = tokens.accent, fontWeight = FontWeight.Bold))
+                    }
+                }
+            }
         }
         state.postSessionSummary?.let { summary ->
             PostSessionSummaryCard(summary = summary, onDismiss = onDismissPostSession)
@@ -272,7 +311,11 @@ fun AdbBoostScreen(
             autoDropBlur = state.preferences.autoDisableBlurOnLaunch,
             isLiteGlassMode = state.preferences.isLiteGlassMode,
             driverCachedAt = state.telemetry.drivers.cachedAtLabel,
+            preserveShaderCache = state.preferences.preserveShaderCache,
+            dexoptStatusBadge = state.dexoptStatusBadge,
             onToggleAutoDropBlur = onToggleAutoDropBlur,
+            onTogglePreserveShaderCache = onTogglePreserveShaderCache,
+            onInspectDexopt = onInspectDexopt,
             onRecheckDrivers = onRecheckDrivers,
         )
         BatteryThermalModuleCard(
@@ -280,6 +323,12 @@ fun AdbBoostScreen(
             thermalCapCelsius = state.preferences.thermalCapCelsius,
             selectedGameTitle = selectedGame?.title ?: "Active Game",
             cooldownRemainingSeconds = state.cooldownRemainingSeconds,
+            thermalStepdownEnabled = state.preferences.thermalStepdownEnabled,
+            thermalStepdownTargetC = state.preferences.thermalStepdownTargetC,
+            thermalStepdownActive = state.thermalStepdownActive,
+            onToggleThermalStepdown = onToggleThermalStepdown,
+            onSelectStepdownTarget = onSelectStepdownTarget,
+            onOpenSyncSettings = onOpenSync,
             onStartCooldown = onStartCooldown,
             onCancelCooldown = onCancelCooldown,
             onExemptGameBattery = { onExemptGameBattery(selectedGame?.packageName) },
@@ -288,6 +337,8 @@ fun AdbBoostScreen(
             displayProfile = display,
             preferredHz = state.preferences.preferredRefreshRateHz,
             activePreset = selectedGame?.boostPreset,
+            temperatureCelsius = state.telemetry.temperatureCelsius,
+            sampledAvgFps = adb.lastGfxStats?.avgFps,
             onSelectHz = onSelectPreferredHz,
             onOpenDisplaySettings = onOpenDisplay,
         )
@@ -317,6 +368,17 @@ fun AdbBoostScreen(
             onToggleNetPolicyIsolate = onToggleNetPolicyIsolate,
             onProbePing = onRunPingJitter,
         )
+
+        // === OFFLINE / PRACTICE MACRO ENGINE (SINGLE-PLAYER ONLY) ===
+        macroController?.let { mc ->
+            com.example.ui.components.PracticeMacroLabCard(
+                controller = mc,
+                activeGameTitle = selectedGame?.title ?: "Practice Profile",
+                hapticsEnabled = state.preferences.tactileHaptics,
+                onExportJson = onExportMacroJson,
+                onImportJson = onImportMacroJson,
+            )
+        }
 
         // Collapsible ADB Power Lab Header
         BlueNeonGlassCard(

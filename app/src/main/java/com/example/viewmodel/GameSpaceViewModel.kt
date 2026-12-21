@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
@@ -64,6 +65,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
         loadSavedSnapshot = { storage.loadAnimationSnapshot() },
         saveSnapshot = { storage.saveAnimationSnapshot(it) },
     )
+    val macroController = com.example.macro.PracticeMacroController(application)
     private val launchRunner = LaunchFocusRunner(
         service = service,
         bridge = bridge,
@@ -111,6 +113,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
     private var sessionMaxPingMs: Int? = null
     private var sessionLagSpikes: Int = 0
     private var sessionThermalCapHit: Boolean = false
+    private var lastObservedNetworkLabel: String? = null
     private val sessionStutterMarkers = mutableListOf<StutterMarker>()
 
     private val _uiState = MutableStateFlow(
@@ -188,6 +191,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         launchJob?.cancel()
         cooldownJob?.cancel()
+        macroController.shutdown()
         telemetryWorker.destroy()
         adbEngine.stopDaemon(silent = true)
         super.onCleared()
@@ -203,6 +207,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onAppPaused() {
+        macroController.onAppPaused()
         telemetryWorker.pauseAndTerminate()
         adbEngine.stopDaemon(silent = true)
         if (_uiState.value.launchOverlay?.isComplete == true) {
@@ -300,19 +305,69 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshTelemetry() {
         if (_uiState.value.isPausedForGame) return
-        val snap = bridge.readSnapshot(lastPingMs, isPinging, lastJitterMs, lastLagSpike)
-        val capC = _uiState.value.preferences.thermalCapCelsius.toFloat()
+        val rawSnap = bridge.readSnapshot(lastPingMs, isPinging, lastJitterMs, lastLagSpike)
+        val prevNet = lastObservedNetworkLabel
+        val routeChanged = prevNet != null && prevNet != rawSnap.networkLabel
+        lastObservedNetworkLabel = rawSnap.networkLabel
+        val snap = if (routeChanged) {
+            recordStutterMarker("Route Change", "$prevNet → ${rawSnap.networkLabel}")
+            rawSnap.copy(networkRouteChanged = true, previousNetworkLabel = prevNet)
+        } else {
+            rawSnap
+        }
+
+        val prefs = _uiState.value.preferences
+        val capC = prefs.thermalCapCelsius.toFloat()
         if (snap.temperatureCelsius > sessionPeakTempC) sessionPeakTempC = snap.temperatureCelsius
         if (snap.temperatureCelsius >= capC) {
             sessionThermalCapHit = true
             recordStutterMarker("Temp Spike", String.format(Locale.US, "%.1f°C", snap.temperatureCelsius))
         }
+
+        var stepdownNotice: String? = null
+        if (prefs.thermalStepdownEnabled &&
+            snap.temperatureCelsius >= prefs.thermalStepdownTargetC.toFloat() &&
+            !_uiState.value.thermalStepdownActive
+        ) {
+            val prevCpu = prefs.cpuFocusMode
+            val prevHz = prefs.preferredRefreshRateHz
+            val nextCpu = when {
+                snap.temperatureCelsius >= 42f -> CpuFocusMode.ECO
+                prevCpu == CpuFocusMode.PERFORMANCE -> CpuFocusMode.BALANCED
+                else -> prevCpu
+            }
+            val nextHz = if (snap.temperatureCelsius >= 42f && (prevHz ?: snap.refreshRateHz) > 60) 60 else prevHz
+            if (nextCpu != prevCpu || nextHz != prevHz) {
+                updatePrefs { it.copy(cpuFocusMode = nextCpu, preferredRefreshRateHz = nextHz) }
+                recordStutterMarker(
+                    "Thermal Stepdown",
+                    String.format(Locale.US, "%.1f°C → %s%s", snap.temperatureCelsius, nextCpu.label, nextHz?.let { " • ${it}Hz" } ?: ""),
+                )
+                _uiState.update {
+                    it.copy(
+                        thermalStepdownActive = true,
+                        preStepdownCpuMode = prevCpu,
+                        preStepdownHz = prevHz,
+                    )
+                }
+                stepdownNotice = String.format(
+                    Locale.US,
+                    "Thermal stepdown at %.1f°C (%s%s) — rollback reverts",
+                    snap.temperatureCelsius,
+                    nextCpu.label,
+                    nextHz?.let { " / ${it}Hz" } ?: "",
+                )
+            }
+        }
+
+        val routeNotice = if (routeChanged) "Network route changed: $prevNet → ${rawSnap.networkLabel}" else null
         _uiState.update {
             it.copy(
                 telemetry = snap,
                 displayProfile = bridge.readDisplayGraphicsProfile(),
                 stutterMarkers = sessionStutterMarkers.toList(),
                 currentClockText = clockFmt.format(Date()),
+                statusMessage = stepdownNotice ?: routeNotice ?: it.statusMessage,
             )
         }
     }
@@ -415,7 +470,10 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
     fun updateLibrarySearch(query: String) = _uiState.update { it.copy(librarySearch = query) }
-    fun setFocusedPackage(pkg: String) = _uiState.update { it.copy(focusedPackageName = pkg) }
+    fun setFocusedPackage(pkg: String) {
+        macroController.selectPackage(pkg)
+        _uiState.update { it.copy(focusedPackageName = pkg) }
+    }
     fun dismissRebootNotice() = _uiState.update { it.copy(rebootRecoveredNotice = null) }
     fun dismissPostRebootGuide() = _uiState.update { it.copy(showPostRebootRepairGuide = false) }
     fun dismissReturnSummary() = _uiState.update { it.copy(returnSummaryNotice = null) }
@@ -430,7 +488,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
         val turningOn = !_uiState.value.preferences.isLiteGlassMode
         updatePrefs { it.copy(isLiteGlassMode = turningOn) }
         if (turningOn) {
-            val trimmed = service.trimMemoryCaches()
+            val trimmed = service.trimMemoryCaches(_uiState.value.preferences.preserveShaderCache)
             _uiState.update {
                 it.copy(statusMessage = String.format(Locale.US, "Lite Mode ON • trimmed %.1f MB cache", trimmed))
             }
@@ -439,14 +497,62 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun toggleAdaptiveGlass() {
+        val next = !_uiState.value.preferences.adaptiveGlassEnabled
+        updatePrefs { it.copy(adaptiveGlassEnabled = next) }
+        _uiState.update {
+            it.copy(
+                statusMessage = if (next) {
+                    "Adaptive Thermal Glass ON (<38°C Full • 38–41°C Lite • ≥42°C Flat)"
+                } else {
+                    "Adaptive Thermal Glass OFF"
+                },
+            )
+        }
+    }
+
+    fun setLanguage(language: com.example.model.AppLanguage) {
+        updatePrefs { it.copy(language = language) }
+        _uiState.update { it.copy(statusMessage = "Language: ${language.label}") }
+    }
+
+    fun togglePreserveShaderCache() {
+        val next = !_uiState.value.preferences.preserveShaderCache
+        updatePrefs { it.copy(preserveShaderCache = next) }
+        _uiState.update {
+            it.copy(
+                statusMessage = if (next) "Shader & ART cache preservation LOCKED" else "Shader cache lock OFF (temp cleanup only)",
+            )
+        }
+    }
+
+    fun toggleThermalStepdown() {
+        val next = !_uiState.value.preferences.thermalStepdownEnabled
+        val targetC = _uiState.value.preferences.thermalStepdownTargetC
+        updatePrefs { it.copy(thermalStepdownEnabled = next) }
+        _uiState.update {
+            it.copy(
+                statusMessage = if (next) "Thermal auto-stepdown ARMED (${targetC}°C)" else "Thermal auto-stepdown OFF",
+            )
+        }
+    }
+
+    fun setThermalStepdownTarget(tempC: Int) {
+        val clamped = tempC.coerceIn(40, 42)
+        updatePrefs { it.copy(thermalStepdownTargetC = clamped) }
+        _uiState.update { it.copy(statusMessage = "Thermal stepdown target set to ${clamped}°C") }
+    }
+
     fun clearLauncherCacheOnly() {
-        val freed = service.trimMemoryCaches()
+        val keepShaders = _uiState.value.preferences.preserveShaderCache
+        val freed = service.trimMemoryCaches(keepShaders)
         _uiState.update {
             it.copy(
                 statusMessage = String.format(
                     Locale.US,
-                    "Launcher-only cache cleared: %.1f MB (games untouched)",
+                    "Cleared %.1f MB temp cache%s",
                     freed,
+                    if (keepShaders) " (shaders preserved)" else "",
                 ),
             )
         }
@@ -485,7 +591,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
             ?: _uiState.value.games.firstOrNull()?.packageName
         viewModelScope.launch {
             if (mode == CpuFocusMode.PERFORMANCE) {
-                service.trimMemoryCaches()
+                service.trimMemoryCaches(_uiState.value.preferences.preserveShaderCache)
             }
             if (pkg != null) {
                 adbEngine.syncOsGameMode(pkg, mode.gameManagerMode)
@@ -502,7 +608,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val beforeSnap = bridge.readSnapshot(lastPingMs, isPinging, lastJitterMs, lastLagSpike)
             val beforeMb = (beforeSnap.ramUsedGb * 1024f).toInt()
-            val cacheFreedMb = service.trimMemoryCaches()
+            val cacheFreedMb = service.trimMemoryCaches(_uiState.value.preferences.preserveShaderCache)
             delay(120L)
             val afterSnap = bridge.readSnapshot(lastPingMs, isPinging, lastJitterMs, lastLagSpike)
             val afterMb = (afterSnap.ramUsedGb * 1024f).toInt()
@@ -818,7 +924,7 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
                 ),
             )
         }
-        val heapTrimmed = service.trimMemoryCaches()
+        val heapTrimmed = service.trimMemoryCaches(_uiState.value.preferences.preserveShaderCache)
         val stoppedCount = adbEngine.stopSelectedApps()
         val afterSnap = bridge.readSnapshot(lastPingMs, false, lastJitterMs, lastLagSpike)
         val ramAfterMb = (afterSnap.ramUsedGb * 1024f).toInt()
@@ -857,7 +963,18 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun runDisplayDiagnostics() = viewModelScope.launch { adbEngine.runReadOnlyDiagnostics() }
     fun inspectDexoptStatus() = viewModelScope.launch {
         adbEngine.inspectDexoptStatus()
-        _uiState.update { it.copy(statusMessage = "ART/Dexopt check logged") }
+        val adbState = adbEngine.state.value
+        val badge = when {
+            adbState.dryRunMode -> "Dry-run preview logged"
+            adbState.mode == com.example.adb.AdbConnectionMode.BOUND_REAL -> "Verified (UID 2000) • ${clockFmt.format(Date())}"
+            else -> "UID 2000 req. (read-only)"
+        }
+        _uiState.update {
+            it.copy(
+                dexoptStatusBadge = badge,
+                statusMessage = "ART/Dexopt check logged ($badge)",
+            )
+        }
     }
     fun runDexoptSpeedProfile() = viewModelScope.launch {
         val pkg = _uiState.value.focusedPackageName
@@ -934,29 +1051,58 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
     fun restoreAllDefaults() = viewModelScope.launch {
-        val activePkg = storage.loadFocusSessionSnapshot()?.activeForPackage ?: _uiState.value.focusedPackageName
+        val snap = storage.loadFocusSessionSnapshot()
+        val activePkg = snap?.activeForPackage ?: _uiState.value.focusedPackageName
+        val rollbackCpu = _uiState.value.preStepdownCpuMode ?: snap?.originalCpuFocusModeId?.let { CpuFocusMode.fromId(it) }
+        val rollbackHz = if (_uiState.value.thermalStepdownActive) _uiState.value.preStepdownHz else snap?.originalPreferredHz
         storage.saveFocusSessionSnapshot(null)
         adbEngine.restoreAllDefaults(activePackage = activePkg)
-        setOrientationLock(OrientationLock.AUTO)
-        _uiState.update { it.copy(statusMessage = "Verified rollback complete") }
+        updatePrefs {
+            it.copy(
+                orientationLock = OrientationLock.AUTO,
+                cpuFocusMode = rollbackCpu ?: it.cpuFocusMode,
+                preferredRefreshRateHz = rollbackHz,
+            )
+        }
+        _uiState.update {
+            it.copy(
+                thermalStepdownActive = false,
+                preStepdownCpuMode = null,
+                preStepdownHz = null,
+                statusMessage = "Verified rollback complete",
+            )
+        }
     }
     fun panicRestoreAll() {
+        macroController.killNow("Global Panic Restore")
         GameShadeService.stop(getApplication())
         launchJob?.cancel()
         launchJob = null
         skipLaunchPipeline = false
         cooldownJob?.cancel()
         cooldownJob = null
+        val snap = storage.loadFocusSessionSnapshot()
+        val rollbackCpu = _uiState.value.preStepdownCpuMode ?: snap?.originalCpuFocusModeId?.let { CpuFocusMode.fromId(it) }
+        val rollbackHz = if (_uiState.value.thermalStepdownActive) _uiState.value.preStepdownHz else snap?.originalPreferredHz
         storage.saveFocusSessionSnapshot(null)
         if (_uiState.value.preferences.audioFocusDuckEnabled) {
             bridge.requestAudioFocusDuck(false)
         }
-        setOrientationLock(OrientationLock.AUTO)
+        updatePrefs {
+            it.copy(
+                orientationLock = OrientationLock.AUTO,
+                cpuFocusMode = rollbackCpu ?: it.cpuFocusMode,
+                preferredRefreshRateHz = rollbackHz,
+            )
+        }
         _uiState.update {
             it.copy(
                 launchOverlay = null,
                 isPausedForGame = false,
                 cooldownRemainingSeconds = 0,
+                thermalStepdownActive = false,
+                preStepdownCpuMode = null,
+                preStepdownHz = null,
                 statusMessage = "Panic Restore complete — defaults reverted",
             )
         }
@@ -1060,6 +1206,28 @@ class GameSpaceViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(statusMessage = "JSON diagnostics bundle copied") }
         }
     }
+    fun exportMacroJsonToClipboard() {
+        val json = macroController.exportActiveProfileJson()
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("xCHAMi Practice Macro JSON", json))
+        _uiState.update { it.copy(statusMessage = "Practice Macro JSON copied to clipboard") }
+    }
+
+    fun importMacroJsonFromClipboard() {
+        val cm = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val raw = cm.primaryClip?.getItemAt(0)?.coerceToText(getApplication())?.toString()
+        if (raw.isNullOrBlank()) {
+            _uiState.update { it.copy(statusMessage = "Clipboard empty — copy a macro JSON first") }
+            return
+        }
+        val ok = macroController.importProfileJson(raw)
+        _uiState.update {
+            it.copy(
+                statusMessage = if (ok) "Macro imported (confirm Anti-Cheat gate before run)" else "Invalid Practice Macro JSON",
+            )
+        }
+    }
+
     fun exportBackupJsonToClipboard() {
         val json = storage.exportBackupJson()
         if (adbEngine.copyTextBundle("xCHAMi Backup JSON", json)) {

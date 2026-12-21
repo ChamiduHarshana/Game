@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+app/build/
+key.properties
+*.jks
+*.keystore
+.dart_tool/

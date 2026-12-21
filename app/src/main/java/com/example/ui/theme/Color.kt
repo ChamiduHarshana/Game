@@ -3,14 +3,14 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // Core Cyber Obsidian & Midnight Navy Neutrals
-val CyberObsidian = Color(0xFF050811)
+val CyberObsidian = Color(0xFF04060E)
 val MidnightNavy = Color(0xFF0A1124)
 val NavySurface = Color(0xFF0F1B36)
 val NavySurfaceElevated = Color(0xFF16254A)
 
 // Electric Blue & Cyan Neon Signature Accents
 val ElectricBlue = Color(0xFF2979FF)
-val NeonCyan = Color(0xFF00D2FF)
+val NeonCyan = Color(0xFF00E5FF)
 val BrightAqua = Color(0xFF00F0FF)
 
 // Status Colors
@@ -42,14 +42,14 @@ enum class NeonThemeId(
         displayName = "Blue Neon",
         tagline = "Cyber obsidian & electric cyan",
         isLight = false,
-        canvas = Color(0xFF050811),
+        canvas = Color(0xFF04060E),
         baseNavy = Color(0xFF0A1124),
         surface = Color(0xFF0F1B36),
         surfaceElevated = Color(0xFF16264B),
         glassFill = Color(0xB30D1730),
         glassLiteFill = Color(0xEB0C152B),
-        glassBorder = Color(0x3D00D2FF),
-        defaultAccent = Color(0xFF00D2FF),
+        glassBorder = Color(0x3D00E5FF),
+        defaultAccent = Color(0xFF00E5FF),
         secondaryAccent = Color(0xFF2979FF),
         textPrimary = Color(0xFFEAF6FF),
         textSecondary = Color(0xFF91B1D4),
@@ -116,7 +116,7 @@ enum class NeonThemeId(
 }
 
 val NeonAccentSwatches: List<Pair<String, Long>> = listOf(
-    "Cyan" to 0xFF00D2FF,
+    "Cyan" to 0xFF00E5FF,
     "Aqua" to 0xFF00F0FF,
     "Electric" to 0xFF2979FF,
     "Ice" to 0xFF60A5FA,
