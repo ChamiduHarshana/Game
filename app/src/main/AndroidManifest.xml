@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Normal install-time permissions for network/DNS latency check & tactile feedback -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Android 13+ runtime permission for persistent in-game control shade notification -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Android 14+ compliant Foreground Service permissions for GameShadeService -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!--
+      Screen Recording Note (Android 14+ / API 34+):
+      FOREGROUND_SERVICE_MEDIA_PROJECTION must only be started AFTER the user approves
+      MediaProjectionManager.createScreenCaptureIntent(). GameShadeService therefore uses
+      `specialUse` for the persistent control shade and requests explicit user consent before
+      attaching any live video capture session.
+    -->
+
+    <!--
+      Google Play Policy Compliance Note:
+      Rather than requesting the restricted QUERY_ALL_PACKAGES permission (which requires
+      strict Play Store declaration as a default home launcher or device-wide search app),
+      we use scoped <queries> package visibility filtering to discover launchable apps
+      and games via ACTION_MAIN + CATEGORY_LAUNCHER.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyApplication">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Low-overhead persistent In-Game Notification Control Shade -->
+        <service
+            android:name=".service.GameShadeService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="in_game_control_shade_hud" />
+        </service>
+
+        <!-- Optional Quick Settings TileService -->
+        <service
+            android:name=".service.GameQuickSettingsTile"
+            android:exported="true"
+            android:icon="@drawable/ic_shade_gamepad"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>

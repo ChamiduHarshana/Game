@@ -1,0 +1,6 @@
+{
+  "name": "xCHAMi GameSpace",
+  "description": "Calm frosted-glass Android game launcher by xCHAMi STUDIO featuring auto-detection, console carousel mode, telemetry HUD, and pre-launch Game Boost controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
